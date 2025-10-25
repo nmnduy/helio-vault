@@ -6,6 +6,7 @@ mod keystore;
 mod rpc;
 mod transaction;
 mod token;
+mod token_config;
 mod gui;
 mod logging;
 

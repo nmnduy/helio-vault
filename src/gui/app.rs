@@ -1,12 +1,14 @@
 use gpui::*;
 use crate::gui::views::wallet_list::WalletListView;
 use crate::gui::views::wallet_creation::WalletCreationView;
+use crate::gui::views::wallet_detail::WalletDetailView;
 use crate::rpc::ClusterType;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub enum AppView {
     WalletList,
     WalletCreation,
+    WalletDetail,
 }
 
 pub struct HelioVaultApp {
@@ -14,6 +16,7 @@ pub struct HelioVaultApp {
     current_network: ClusterType,
     wallet_list_view: Option<Entity<WalletListView>>,
     wallet_creation_view: Option<Entity<WalletCreationView>>,
+    wallet_detail_view: Option<Entity<WalletDetailView>>,
 }
 
 impl HelioVaultApp {
@@ -36,6 +39,7 @@ impl HelioVaultApp {
             current_network: ClusterType::Devnet, // Default to Devnet
             wallet_list_view: Some(wallet_list_view),
             wallet_creation_view: None,
+            wallet_detail_view: None,
         }
     }
 
@@ -78,6 +82,51 @@ impl HelioVaultApp {
         log::debug!("Navigation to wallet list completed");
     }
 
+    pub fn navigate_to_wallet_detail(
+        &mut self,
+        wallet_name: String,
+        wallet_address: String,
+        sol_balance: f64,
+        cx: &mut Context<Self>,
+    ) {
+        log::info!("📍 navigate_to_wallet_detail called for: {}", wallet_name);
+        log::debug!("  Wallet address: {}", wallet_address);
+        log::debug!("  SOL balance: {}", sol_balance);
+        log::debug!("  Current network: {:?}", self.current_network);
+        log::debug!("  Current view before navigation: {:?}", self.current_view);
+
+        // Create wallet detail view
+        log::debug!("Creating new WalletDetailView entity...");
+        let wallet_detail_view = cx.new(|cx| {
+            log::debug!("Inside cx.new closure for WalletDetailView");
+            WalletDetailView::new(
+                wallet_name.clone(),
+                wallet_address.clone(),
+                sol_balance,
+                self.current_network,
+                cx,
+            )
+        });
+        log::debug!("✓ WalletDetailView entity created");
+
+        // Set the app reference
+        log::debug!("Setting app reference on WalletDetailView...");
+        let app_entity = cx.entity().clone();
+        wallet_detail_view.update(cx, |view, _cx| {
+            view.set_app(app_entity);
+        });
+        log::debug!("✓ App reference set");
+
+        log::debug!("Updating current_view to WalletDetail...");
+        self.wallet_detail_view = Some(wallet_detail_view);
+        self.current_view = AppView::WalletDetail;
+        log::debug!("  Current view after navigation: {:?}", self.current_view);
+
+        log::debug!("Calling cx.notify() to trigger re-render...");
+        cx.notify();
+        log::info!("✅ Navigation to wallet detail completed successfully!");
+    }
+
     /// Get the current network
     pub fn current_network(&self) -> ClusterType {
         self.current_network
@@ -110,6 +159,8 @@ impl HelioVaultApp {
 
 impl Render for HelioVaultApp {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        log::trace!("🖼️  HelioVaultApp::render - Current view: {:?}", self.current_view);
+
         div()
             .flex()
             .w_full()
@@ -117,17 +168,35 @@ impl Render for HelioVaultApp {
             .bg(rgb(0x1a1a1a))
             .child(match self.current_view {
                 AppView::WalletList => {
+                    log::trace!("  Rendering WalletList view");
                     if let Some(view) = &self.wallet_list_view {
+                        log::trace!("  ✓ WalletList view exists");
                         view.clone().into_any_element()
                     } else {
+                        log::warn!("  ❌ WalletList view is None!");
                         div().into_any_element()
                     }
                 }
                 AppView::WalletCreation => {
+                    log::trace!("  Rendering WalletCreation view");
                     if let Some(view) = &self.wallet_creation_view {
+                        log::trace!("  ✓ WalletCreation view exists");
                         view.clone().into_any_element()
                     } else {
+                        log::warn!("  ❌ WalletCreation view is None!");
                         div().into_any_element()
+                    }
+                }
+                AppView::WalletDetail => {
+                    log::trace!("  Rendering WalletDetail view");
+                    if let Some(view) = &self.wallet_detail_view {
+                        log::trace!("  ✓ WalletDetail view exists, rendering it now");
+                        view.clone().into_any_element()
+                    } else {
+                        log::error!("  ❌ WalletDetail view is None! This should not happen!");
+                        div()
+                            .child("ERROR: Wallet detail view not initialized")
+                            .into_any_element()
                     }
                 }
             })

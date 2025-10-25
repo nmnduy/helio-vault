@@ -58,7 +58,9 @@ impl WalletListView {
     }
 
     pub fn set_app(&mut self, app: Entity<HelioVaultApp>) {
+        log::debug!("WalletListView: Setting app reference");
         self.app = Some(app);
+        log::debug!("WalletListView: App reference set successfully");
     }
 
     /// Set the network to use for RPC calls
@@ -421,13 +423,6 @@ impl WalletListView {
                     .border_color(rgb(0x404040))
                     .child(
                         div()
-                            .text_2xl()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(rgb(0xffffff))
-                            .child("My Wallets"),
-                    )
-                    .child(
-                        div()
                             .flex()
                             .flex_row()
                             .items_center()
@@ -472,7 +467,12 @@ impl WalletListView {
 
     fn render_wallet_item(&self, wallet: &WalletItem, cx: &mut Context<Self>) -> impl IntoElement {
         let wallet_address = wallet.address.clone();
+        let wallet_address_for_airdrop = wallet.address.clone();
+        let wallet_name = wallet.name.clone();
+        let wallet_balance = wallet.balance;
         let view_entity = cx.entity().downgrade();
+        let app = self.app.clone();
+        let app_for_click = self.app.clone();
 
         div()
             .flex()
@@ -485,6 +485,28 @@ impl WalletListView {
             .border_1()
             .border_color(rgb(0x404040))
             .hover(|style| style.bg(rgb(0x353535)).border_color(rgb(0x0066cc)))
+            .cursor_pointer()
+            .on_mouse_down(MouseButton::Left, move |event, _window, cx| {
+                log::info!("🖱️  CLICK DETECTED on wallet item!");
+                log::debug!("Click event position: {:?}", event.position);
+                log::debug!("Wallet name being clicked: {}", wallet_name);
+
+                if let Some(app) = app_for_click.as_ref() {
+                    log::debug!("App entity exists, proceeding with navigation");
+                    let name = wallet_name.clone();
+                    let address = wallet_address.clone();
+                    let balance = wallet_balance;
+
+                    log::info!("🚀 Calling navigate_to_wallet_detail for wallet: {}", name);
+                    app.update(cx, |app, cx| {
+                        log::debug!("Inside app.update closure");
+                        app.navigate_to_wallet_detail(name, address, balance, cx);
+                    });
+                    log::debug!("navigate_to_wallet_detail call completed");
+                } else {
+                    log::error!("❌ App entity is None! Cannot navigate");
+                }
+            })
             .child(
                 div()
                     .flex()
@@ -562,14 +584,15 @@ impl WalletListView {
                         self.current_network == ClusterType::Devnet || self.current_network == ClusterType::Testnet,
                         |parent| {
                             parent.child(
-                                // Faucet button
+                                // Faucet button - child event handlers take precedence in GPUI
                                 button(
                                     "💧 Faucet",
                                     ButtonVariant::Secondary,
                                     move |_window, cx| {
+                                        log::info!("💧 Faucet button action triggered (not navigating)");
                                         if let Some(view) = view_entity.upgrade() {
                                             view.update(cx, |view, cx| {
-                                                view.request_airdrop(wallet_address.clone(), cx);
+                                                view.request_airdrop(wallet_address_for_airdrop.clone(), cx);
                                             });
                                         }
                                     },
