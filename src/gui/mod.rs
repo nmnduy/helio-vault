@@ -23,7 +23,17 @@ pub fn run_gui() -> Result<()> {
 
     Application::new().run(|cx: &mut App| {
         log::debug!("Creating main application window");
-        cx.open_window(WindowOptions::default(), |_, cx| {
+
+        // Phone-width window (390x844 - iPhone 14 Pro dimensions)
+        let window_options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds {
+                origin: Point::default(),
+                size: size(px(390.0), px(844.0)),
+            })),
+            ..Default::default()
+        };
+
+        cx.open_window(window_options, |_, cx| {
             cx.new(|cx| HelioVaultApp::new(cx))
         }).unwrap();
         cx.activate(true);

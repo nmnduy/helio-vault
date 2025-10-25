@@ -424,9 +424,9 @@ impl WalletListView {
                     .child(
                         div()
                             .flex()
-                            .flex_row()
-                            .items_center()
+                            .flex_col()
                             .gap_3()
+                            .w_full()
                             .child(
                                 // Network selector
                                 network_selector(self.current_network, move |network, _window, cx| {
@@ -467,11 +467,8 @@ impl WalletListView {
 
     fn render_wallet_item(&self, wallet: &WalletItem, cx: &mut Context<Self>) -> impl IntoElement {
         let wallet_address = wallet.address.clone();
-        let wallet_address_for_airdrop = wallet.address.clone();
         let wallet_name = wallet.name.clone();
         let wallet_balance = wallet.balance;
-        let view_entity = cx.entity().downgrade();
-        let app = self.app.clone();
         let app_for_click = self.app.clone();
 
         div()
@@ -556,50 +553,22 @@ impl WalletListView {
             .child(
                 div()
                     .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_3()
+                    .flex_col()
+                    .items_end()
+                    .gap_1()
                     .child(
                         div()
-                            .flex()
-                            .flex_col()
-                            .items_end()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .text_lg()
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(rgb(0xffffff))
-                                    .child(format!("{:.4} SOL", wallet.balance)),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(rgb(0x999999))
-                                    .child("≈ $0.00 USD"),
-                            ),
+                            .text_lg()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(rgb(0xffffff))
+                            .child(format!("{:.4} SOL", wallet.balance)),
                     )
-                    .when(
-                        // Only show faucet button on Devnet/Testnet (not Mainnet)
-                        self.current_network == ClusterType::Devnet || self.current_network == ClusterType::Testnet,
-                        |parent| {
-                            parent.child(
-                                // Faucet button - child event handlers take precedence in GPUI
-                                button(
-                                    "💧 Faucet",
-                                    ButtonVariant::Secondary,
-                                    move |_window, cx| {
-                                        log::info!("💧 Faucet button action triggered (not navigating)");
-                                        if let Some(view) = view_entity.upgrade() {
-                                            view.update(cx, |view, cx| {
-                                                view.request_airdrop(wallet_address_for_airdrop.clone(), cx);
-                                            });
-                                        }
-                                    },
-                                )
-                            )
-                        }
-                    ),
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(0x999999))
+                            .child("≈ $0.00 USD"),
+                    )
             )
     }
 }

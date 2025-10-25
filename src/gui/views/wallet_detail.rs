@@ -1,4 +1,5 @@
 use gpui::*;
+use gpui::prelude::FluentBuilder;
 use crate::gui::components::button::{button, ButtonVariant};
 use crate::gui::app::HelioVaultApp;
 use crate::token_config::{TokenConfiguration, TokenInfo};
@@ -16,6 +17,21 @@ pub struct WalletDetailView {
     app: Option<Entity<HelioVaultApp>>,
     current_network: ClusterType,
     show_token_config: bool,
+    notification: Option<Notification>,
+}
+
+#[derive(Clone)]
+pub struct Notification {
+    pub message: String,
+    pub notification_type: NotificationType,
+}
+
+#[derive(Clone, PartialEq)]
+pub enum NotificationType {
+    Success,
+    Error,
+    Warning,
+    Info,
 }
 
 #[derive(Clone, Debug)]
@@ -49,6 +65,7 @@ impl WalletDetailView {
             app: None,
             current_network: network,
             show_token_config: false,
+            notification: None,
         };
 
         log::debug!("✓ WalletDetailView struct initialized");
@@ -187,8 +204,188 @@ impl WalletDetailView {
         cx.notify();
     }
 
+    /// Set a notification message
+    fn set_notification(&mut self, message: String, notification_type: NotificationType, cx: &mut Context<Self>) {
+        self.notification = Some(Notification {
+            message,
+            notification_type,
+        });
+        cx.notify();
+    }
+
+    /// Clear the current notification
+    pub fn clear_notification(&mut self, cx: &mut Context<Self>) {
+        self.notification = None;
+        cx.notify();
+    }
+
+    /// Request airdrop from Solana faucet (only works on Devnet/Testnet)
+    pub fn request_airdrop(&mut self, cx: &mut Context<Self>) {
+        log::info!("Requesting airdrop for wallet: {}", self.wallet_address);
+
+        let wallet_address = self.wallet_address.clone();
+        let network = self.current_network;
+
+        // Spawn async task to request airdrop
+        cx.spawn(async move |this, cx| {
+            // Parse the wallet address
+            let pubkey = match Pubkey::from_str(&wallet_address) {
+                Ok(pk) => pk,
+                Err(e) => {
+                    log::error!("Invalid wallet address: {}", e);
+                    return anyhow::Ok(());
+                }
+            };
+
+            log::debug!("Requesting 1 SOL airdrop to: {} on network: {:?}", pubkey, network);
+
+            // Create RPC client with the selected network
+            let rpc_client = HelioRpcClient::new(RpcConfig::new(network));
+
+            // Request airdrop (1 SOL = 1,000,000,000 lamports)
+            let airdrop_amount = 1_000_000_000; // 1 SOL
+
+            match rpc_client.client().request_airdrop(&pubkey, airdrop_amount) {
+                Ok(signature) => {
+                    log::info!("Airdrop requested successfully! Signature: {}", signature);
+                    log::info!("Waiting for confirmation...");
+
+                    // Show pending notification
+                    this.update(cx, |view, cx| {
+                        view.set_notification(
+                            "Requesting airdrop... This may take a few seconds".to_string(),
+                            NotificationType::Info,
+                            cx
+                        );
+                    })?;
+
+                    // Wait for confirmation (this can take a few seconds)
+                    match rpc_client.client().confirm_transaction(&signature) {
+                        Ok(_) => {
+                            log::info!("✓ Airdrop confirmed! Transaction signature: {}", signature);
+
+                            // Add a small delay to allow the balance to propagate on the RPC node
+                            std::thread::sleep(std::time::Duration::from_millis(1500));
+
+                            log::info!("Reloading wallet balances...");
+
+                            // Reload balances and show success
+                            this.update(cx, |view, cx| {
+                                log::info!("✓ Successfully airdropped 1 SOL! Refreshing balances...");
+                                view.set_notification(
+                                    "✓ Successfully airdropped 1 SOL!".to_string(),
+                                    NotificationType::Success,
+                                    cx
+                                );
+                                // Update SOL balance
+                                if let Ok(balance) = rpc_client.client().get_balance(&pubkey) {
+                                    view.sol_balance = balance as f64 / 1_000_000_000.0;
+                                }
+                                view.reload(cx);
+                            })?;
+                        },
+                        Err(e) => {
+                            log::error!("Failed to confirm airdrop transaction: {}", e);
+                            log::warn!("Note: The airdrop may still succeed, but confirmation timed out");
+
+                            this.update(cx, |view, cx| {
+                                view.set_notification(
+                                    "Airdrop requested but confirmation timed out. Check your balance in a moment.".to_string(),
+                                    NotificationType::Warning,
+                                    cx
+                                );
+                            })?;
+                        }
+                    }
+                },
+                Err(e) => {
+                    let error_msg = e.to_string().to_lowercase();
+
+                    this.update(cx, |view, cx| {
+                        if error_msg.contains("rate limit") || error_msg.contains("too many requests") {
+                            log::warn!("⚠ Airdrop rate limit reached. Please wait a few minutes and try again.");
+                            log::info!("Tip: Devnet faucet has a rate limit of ~5 SOL per hour per address");
+                            view.set_notification(
+                                "⚠ Rate limit reached. Please wait a few minutes before requesting another airdrop.".to_string(),
+                                NotificationType::Warning,
+                                cx
+                            );
+                        } else if error_msg.contains("insufficient funds") {
+                            log::error!("Faucet has insufficient funds. Try again later or use a different faucet.");
+                            view.set_notification(
+                                "Faucet has insufficient funds. Try again later.".to_string(),
+                                NotificationType::Error,
+                                cx
+                            );
+                        } else {
+                            log::error!("Failed to request airdrop: {}", e);
+                            log::info!("You can also use the Solana CLI: solana airdrop 1 {}", pubkey);
+                            view.set_notification(
+                                format!("Failed to request airdrop: {}", e),
+                                NotificationType::Error,
+                                cx
+                            );
+                        }
+                    })?;
+                }
+            }
+
+            anyhow::Ok(())
+        }).detach();
+    }
+
+    fn render_notification(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        self.notification.as_ref().map(|notification| {
+            let (bg_color, border_color, text_color) = match notification.notification_type {
+                NotificationType::Success => (rgb(0x1a4d2e), rgb(0x2d7a4f), rgb(0x7cff9e)),
+                NotificationType::Error => (rgb(0x4d1a1a), rgb(0x7a2d2d), rgb(0xff7c7c)),
+                NotificationType::Warning => (rgb(0x4d3d1a), rgb(0x7a6b2d), rgb(0xffc77c)),
+                NotificationType::Info => (rgb(0x1a3d4d), rgb(0x2d5a7a), rgb(0x7cc7ff)),
+            };
+
+            let view_entity = cx.entity().downgrade();
+
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .px_6()
+                .py_4()
+                .bg(bg_color)
+                .border_b_1()
+                .border_color(border_color)
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(text_color)
+                        .child(notification.message.clone())
+                )
+                .child(
+                    // Close button
+                    div()
+                        .id("notification-close")
+                        .px_2()
+                        .py_1()
+                        .text_sm()
+                        .text_color(text_color)
+                        .cursor_pointer()
+                        .hover(|style| style.opacity(0.7))
+                        .child("✕")
+                        .on_mouse_down(MouseButton::Left, move |_, _window, cx| {
+                            if let Some(view) = view_entity.upgrade() {
+                                view.update(cx, |view, cx| {
+                                    view.clear_notification(cx);
+                                });
+                            }
+                        })
+                )
+        })
+    }
+
     fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let app = self.app.clone();
+        let view_entity = cx.entity().downgrade();
 
         div()
             .flex()
@@ -256,6 +453,29 @@ impl WalletDetailView {
                                     .text_color(rgb(0x999999))
                                     .child("SOL")
                             )
+                    )
+                    .when(
+                        // Only show faucet button on Devnet/Testnet (not Mainnet)
+                        self.current_network == ClusterType::Devnet || self.current_network == ClusterType::Testnet,
+                        |parent| {
+                            parent.child(
+                                div()
+                                    .mt_4()
+                                    .child(
+                                        button(
+                                            "💧 Request Airdrop (1 SOL)",
+                                            ButtonVariant::Primary,
+                                            move |_window, cx| {
+                                                if let Some(view) = view_entity.upgrade() {
+                                                    view.update(cx, |view, cx| {
+                                                        view.request_airdrop(cx);
+                                                    });
+                                                }
+                                            },
+                                        )
+                                    )
+                            )
+                        }
                     )
             )
     }
@@ -425,6 +645,9 @@ impl Render for WalletDetailView {
             .w_full()
             .h_full()
             .bg(rgb(0x1a1a1a))
+            .when_some(self.render_notification(cx), |parent, notification| {
+                parent.child(notification)
+            })
             .child(self.render_header(cx))
             .child(self.render_token_list_header(cx))
             .child(
